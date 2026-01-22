@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Elecciones Sindicales Dinosol</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.25/jspdf.plugin.autotable.min.js"></script>
+    <style>
+        :root {
+            --color-oficial: #296374;
+            --color-exito: #10b981;
+            --color-resaltado: #E1D9BC;
+            --color-sin-antiguedad: #C5D99D;
+        }
+        
+        .bg-oficial { background-color: var(--color-oficial); }
+        .text-oficial { color: var(--color-oficial); }
+        .border-oficial { border-color: var(--color-oficial); }
+        
+        .loader { border-top-color: var(--color-oficial); border-right-color: var(--color-exito); animation: spinner 0.8s linear infinite; }
+        @keyframes spinner { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        
+        /* Aumentado el max-height para usar el espacio del pie de página eliminado */
+        .table-container { max-height: 78vh; overflow-y: auto; scrollbar-width: thin; }
+        .custom-checkbox { width: 22px; height: 22px; cursor: pointer; accent-color: var(--color-oficial); transition: transform 0.2s; }
+        .custom-checkbox:hover { transform: scale(1.15); }
+        
+        .conflict-row { background-color: var(--color-resaltado) !important; border-left: 6px solid #b4a88c !important; }
+        .no-antiguedad-row { background-color: var(--color-sin-antiguedad) !important; }
+        
+        .status-pill { 
+            position: fixed; bottom: 2rem; right: 2rem; 
+            padding: 0.75rem 1.5rem; border-radius: 9999px; 
+            display: none; z-index: 100; font-weight: bold; 
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.2); 
+            animation: slideUp 0.3s ease-out;
+        }
+        @keyframes slideUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+
+        .syncing-cell { animation: pulse 1s infinite; background-color: #f0fdf4; border: 1px solid var(--color-exito); }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+
+        #infoModal { display: none; }
+        .modal-overlay { background-color: rgba(0, 0, 0, 0.5); backdrop-filter: blur(4px); }
+        
+        .dropdown { position: relative; display: inline-block; }
+        .dropdown-content {
+            display: none;
+            position: absolute;
+            right: 0;
+            background-color: white;
+            min-width: 280px;
+            box-shadow: 0px 10px 25px -5px rgba(0,0,0,0.2);
+            z-index: 50;
+            border-radius: 0.5rem;
+            margin-top: 0.75rem;
+            overflow: hidden;
+            border: 1px solid #e2e8f0;
+            animation: fadeInDown 0.2s ease-out;
+        }
+        .dropdown-content.show { display: block; }
+        @keyframes fadeInDown { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
+
+        .stat-card {
+            background: white; border: 1px solid #e2e8f0; 
+            padding: 0.5rem 0.75rem; border-radius: 10px;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            min-width: 90px; transition: all 0.2s; cursor: default;
+        }
+        .stat-card:hover { border-color: var(--color-oficial); transform: translateY(-1px); }
+        .stat-card-clickable { cursor: pointer; }
+        .stat-card-active { border-color: #f59e0b !important; background-color: #fef3c7 !important; }
+        .stat-label { font-size: 9px; font-weight: 900; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.025em; }
+        .stat-value { font-size: 1.125rem; font-weight: 900; color: var(--color-oficial); line-height: 1.2; }
+    </style>
+</head>
+<body class="bg-slate-50 min-h-screen font-sans text-slate-900">
+
+    <div id="statusPill" class="status-pill bg-slate-800 text-white"></div>
+
+    <div id="infoModal" class="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div class="absolute inset-0 modal-overlay" onclick="closeModal()"></div>
+        <div class="bg-white rounded-xl shadow-2xl max-w-2xl w-full z-10 overflow-hidden relative animate-in fade-in zoom-in duration-300">
+            <div class="bg-oficial p-6 text-white flex justify-between items-center">
+                <h2 class="text-xl font-bold uppercase tracking-tight">Configuración del Censo</h2>
+                <button onclick="closeModal()" class="text-white/80 hover:text-white text-2xl">&times;</button>
+            </div>
+            <div class="p-8 max-h-[75vh] overflow-y-auto space-y-8">
+                <section>
+                    <h3 class="text-oficial font-black text-sm uppercase tracking-widest mb-4">Fecha de Corte</h3>
+                    <div class="bg-slate-50 p-4 rounded-xl border-2 border-dashed border-slate-200">
+                        <input type="date" id="fechaCorteInput" class="w-full p-3 rounded-lg border-2 border-slate-200 focus:border-oficial outline-none font-bold text-slate-700">
+                    </div>
+                </section>
+                <section>
+                    <h3 class="text-oficial font-black text-sm uppercase tracking-widest mb-4">Sindicatos Visibles</h3>
+                    <div class="grid grid-cols-2 gap-4" id="modalSindicatosList"></div>
+                </section>
+            </div>
+            <div class="p-4 bg-slate-50 border-t flex justify-end">
+                <button onclick="applyFilters()" class="bg-oficial text-white px-8 py-3 rounded-lg font-bold text-sm shadow-lg hover:opacity-90 transition-all uppercase">Aplicar Cambios</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="w-full max-w-[1600px] mx-auto">
+        <header class="flex flex-col lg:flex-row justify-between items-center bg-white p-4 border-b border-slate-200 gap-4">
+            <div class="flex items-center gap-3">
+                <div onclick="openModal()" class="bg-oficial text-white p-2.5 rounded-lg shadow-sm cursor-pointer hover:scale-105 transition-transform">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" /></svg>
+                </div>
+                <div>
+                    <h1 class="text-lg font-black tracking-tight text-oficial uppercase leading-none">Elecciones Sindicales</h1>
+                    <p class="text-slate-400 font-bold uppercase text-[10px] tracking-widest mt-1">Gestión de Censo Electoral</p>
+                </div>
+            </div>
+            
+            <div class="flex gap-2 overflow-x-auto pb-1 max-w-full" id="statsContainer"></div>
+
+            <div class="flex gap-2">
+                <div class="dropdown">
+                    <button onclick="toggleDropdown(event)" class="bg-oficial hover:opacity-90 text-white px-4 py-2 rounded-lg font-bold shadow-sm transition-all uppercase flex items-center gap-2 text-xs">
+                        📄 Exportar
+                    </button>
+                    <div id="exportDropdown" class="dropdown-content">
+                        <button onclick="exportFullPDF()" class="w-full text-left px-4 py-3 hover:bg-slate-50 border-b font-bold text-xs text-slate-600 uppercase">Censo Completo</button>
+                        <button onclick="exportDuplicateList()" class="w-full text-left px-4 py-3 hover:bg-slate-50 font-bold text-xs text-slate-600 uppercase">Listado Duplicados</button>
+                    </div>
+                </div>
+                <button onclick="fetchData()" id="syncBtn" class="bg-oficial hover:opacity-90 text-white px-4 py-2 rounded-lg font-bold shadow-sm transition-all uppercase flex items-center gap-2 text-xs">
+                    🔄 Sincronizar
+                </button>
+            </div>
+        </header>
+
+        <div class="relative border-b border-slate-200 shadow-sm flex items-center bg-white">
+            <input type="text" id="searchInput" oninput="filterTable()" placeholder="Buscar (Nombre, NIF, Centro...)" class="w-full pl-14 pr-6 py-4 outline-none bg-white text-base transition-all">
+            <div class="absolute left-6 top-4 text-slate-400">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+            </div>
+            <button id="clearConflictFilter" onclick="resetTable()" class="hidden mr-6 bg-slate-100 hover:bg-slate-200 text-slate-500 px-3 py-1.5 rounded-lg font-bold text-[10px] uppercase transition-all">Ver Todos</button>
+        </div>
+
+        <div class="w-full bg-white shadow-xl">
+            <div class="overflow-x-auto table-container">
+                <table class="w-full text-left border-collapse" id="mainDataTable">
+                    <thead class="bg-oficial sticky top-0 z-10">
+                        <tr id="tableHeaders" class="border-b border-white/10"></tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100 text-xs md:text-sm" id="tableBody"></tbody>
+                </table>
+            </div>
+            
+            <div id="loading" class="p-24 flex flex-col items-center justify-center bg-white">
+                <div class="loader ease-linear rounded-full border-4 h-12 w-12 mb-4"></div>
+                <p class="text-oficial font-bold animate-pulse uppercase tracking-widest text-sm">Actualizando Datos...</p>
+            </div>
+        </div>
+    </div>
+
+<script>
+    const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzDPd8tVlzz4C_YMeJAodCzF34C6Tg5Ju_WTN6sAVTR2H__xGVOaW25jOmQz8jZjhqj/exec";
+    const TODOS_LOS_SINDICATOS = ["CCOO", "UGT", "SITCA", "SB"];
+    const DATOS_INFO = ["NIF", "Nombre y Apellidos", "Centro", "Sexo", "Antiguedad"];
+    
+    let sindicatosVisibles = ["CCOO", "UGT", "SITCA", "SB"];
+    let fechaCorte = null;
+    let allRecords = [];
+    let isConflictFilterActive = false;
+
+    function toggleDropdown(event) {
+        event.stopPropagation();
+        document.getElementById("exportDropdown").classList.toggle("show");
+    }
+
+    window.onclick = () => { document.getElementById("exportDropdown").classList.remove("show"); }
+
+    function openModal() {
+        const container = document.getElementById('modalSindicatosList');
+        container.innerHTML = TODOS_LOS_SINDICATOS.map(s => `
+            <label class="flex items-center gap-3 p-3 bg-slate-50 rounded-lg cursor-pointer hover:bg-slate-100 transition-colors">
+                <input type="checkbox" data-sindicato="${s}" ${sindicatosVisibles.includes(s) ? 'checked' : ''} class="custom-checkbox modal-sync-check">
+                <span class="font-bold text-slate-700 text-sm uppercase">${s}</span>
+            </label>
+        `).join('');
+        document.getElementById('fechaCorteInput').value = fechaCorte || "";
+        document.getElementById('infoModal').style.display = 'flex';
+    }
+
+    function closeModal() { document.getElementById('infoModal').style.display = 'none'; }
+
+    function applyFilters() {
+        const checks = document.querySelectorAll('.modal-sync-check');
+        sindicatosVisibles = Array.from(checks).filter(c => c.checked).map(c => c.getAttribute('data-sindicato'));
+        fechaCorte = document.getElementById('fechaCorteInput').value || null;
+        saveFechaCorte(fechaCorte);
+        renderHeaders();
+        renderTable(allRecords);
+        closeModal();
+    }
+
+    function saveFechaCorte(fecha) {
+        const cbName = 'saveDate_' + Math.floor(Math.random() * 1000000);
+        window[cbName] = (res) => { if (res?.status !== "success") notify("❌ Error al guardar fecha", 3000, false); };
+        const script = document.createElement('script');
+        script.src = `${WEB_APP_URL}?action=saveSettings&key=fechaCorte&value=${encodeURIComponent(fecha || "")}&callback=${cbName}`;
+        document.body.appendChild(script);
+    }
+
+    function renderHeaders() {
+        const hRow = document.getElementById('tableHeaders');
+        let html = '';
+        const headerClass = "px-4 py-4 text-white font-black text-[10px] uppercase tracking-wider border-r border-white/10";
+        sindicatosVisibles.forEach(s => html += `<th class="${headerClass} text-center min-w-[70px]">${s}</th>`);
+        DATOS_INFO.forEach(h => html += `<th class="${headerClass}">${h}</th>`);
+        hRow.innerHTML = html;
+    }
+
+    function updateStats() {
+        const container = document.getElementById('statsContainer');
+        const stats = TODOS_LOS_SINDICATOS.map(s => {
+            const count = allRecords.filter(r => isAffiliated(r[s])).length;
+            return `<div class="stat-card"><span class="stat-label">${s}</span><span class="stat-value">${count}</span></div>`;
+        });
+        const conflicts = allRecords.filter(r => TODOS_LOS_SINDICATOS.filter(s => isAffiliated(r[s])).length > 1).length;
+        const activeClass = isConflictFilterActive ? 'stat-card-active' : '';
+        stats.push(`<div onclick="toggleConflictFilter()" class="stat-card stat-card-clickable border-amber-200 bg-amber-50 hover:bg-amber-100 shadow-sm ${activeClass}"><span class="stat-label text-amber-600">Conflictos ⚠️</span><span class="stat-value text-amber-700">${conflicts}</span></div>`);
+        container.innerHTML = stats.join('');
+    }
+
+    function fetchData() {
+        document.getElementById('loading').classList.remove('hidden');
+        document.getElementById('syncBtn').disabled = true;
+        const script = document.createElement('script');
+        script.src = `${WEB_APP_URL}?action=read&callback=handleResponse&t=${Date.now()}`;
+        document.body.appendChild(script);
+    }
+
+    window.handleResponse = (data) => {
+        document.getElementById('loading').classList.add('hidden');
+        document.getElementById('syncBtn').disabled = false;
+        if (data) {
+            let records = Array.isArray(data) ? data : (data.records || []);
+            if (data.settings?.fechaCorte) fechaCorte = data.settings.fechaCorte;
+            allRecords = records.sort((a, b) => String(a["Nombre y Apellidos"] || "").localeCompare(String(b["Nombre y Apellidos"] || "")));
+            renderHeaders();
+            renderTable(allRecords);
+        }
+    };
+
+    function renderTable(data) {
+        const tbody = document.getElementById('tableBody');
+        updateStats();
+        if (data.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="15" class="p-20 text-center text-slate-300 font-black uppercase">Sin Resultados</td></tr>`;
+            return;
+        }
+        tbody.innerHTML = data.map(item => {
+            const afCount = TODOS_LOS_SINDICATOS.filter(s => isAffiliated(item[s])).length;
+            const isConflict = afCount > 1;
+            let esDeBajaAntiguedad = false;
+            if (fechaCorte && item.Antiguedad) {
+                if (new Date(item.Antiguedad) > new Date(fechaCorte)) esDeBajaAntiguedad = true;
+            }
+            let rowClass = 'transition-colors ';
+            if (isConflict) rowClass += 'conflict-row ';
+            else if (esDeBajaAntiguedad) rowClass += 'no-antiguedad-row ';
+
+            let rowHtml = `<tr class="${rowClass}">`;
+            sindicatosVisibles.forEach(s => {
+                rowHtml += `<td class="px-4 py-2 text-center border-r border-slate-100"><input type="checkbox" class="custom-checkbox w-5 h-5" ${isAffiliated(item[s]) ? 'checked' : ''} onchange="syncData(this, '${item.NIF}', '${s}')"></td>`;
+            });
+            DATOS_INFO.forEach(h => {
+                let cellClass = h === 'Nombre y Apellidos' ? 'font-bold text-oficial' : 'text-slate-500';
+                rowHtml += `<td class="px-5 py-2 whitespace-nowrap border-r border-slate-50 ${cellClass}">${item[h] || '-'}</td>`;
+            });
+            return rowHtml + `</tr>`;
+        }).join('');
+    }
+
+    function syncData(checkbox, nif, sindicato) {
+        const valor = checkbox.checked ? "SÍ" : "NO";
+        const cell = checkbox.parentElement;
+        const record = allRecords.find(r => r.NIF === nif);
+        if (record) record[sindicato] = valor;
+        cell.classList.add('syncing-cell');
+        updateStats();
+        const cbName = 'sync_' + Math.floor(Math.random() * 1000000);
+        window[cbName] = (res) => {
+            cell.classList.remove('syncing-cell');
+            if (res?.status === "success") {
+                notify("✅ Actualizado", 1000, true);
+                renderTable(allRecords);
+            } else {
+                checkbox.checked = !checkbox.checked;
+                if (record) record[sindicato] = checkbox.checked ? "SÍ" : "NO";
+                notify("❌ Error", 3000, false);
+            }
+        };
+        const script = document.createElement('script');
+        script.src = `${WEB_APP_URL}?action=update&nif=${encodeURIComponent(nif)}&sindicato=${encodeURIComponent(sindicato)}&valor=${encodeURIComponent(valor)}&callback=${cbName}`;
+        document.body.appendChild(script);
+    }
+
+    function isAffiliated(val) {
+        if (!val) return false;
+        return ["SÍ", "SI", "X", "VERDADERO", "TRUE", "1"].includes(String(val).toUpperCase().trim());
+    }
+
+    function toggleConflictFilter() {
+        if (isConflictFilterActive) resetTable();
+        else {
+            isConflictFilterActive = true;
+            const filtered = allRecords.filter(r => TODOS_LOS_SINDICATOS.filter(s => isAffiliated(r[s])).length > 1);
+            document.getElementById('clearConflictFilter').classList.remove('hidden');
+            document.getElementById('searchInput').value = "";
+            renderTable(filtered);
+        }
+    }
+
+    function resetTable() {
+        isConflictFilterActive = false;
+        document.getElementById('clearConflictFilter').classList.add('hidden');
+        document.getElementById('searchInput').value = "";
+        renderTable(allRecords);
+    }
+
+    function filterTable() {
+        isConflictFilterActive = false;
+        document.getElementById('clearConflictFilter').classList.add('hidden');
+        const input = document.getElementById('searchInput').value.toLowerCase().trim();
+        if (!input) { renderTable(allRecords); return; }
+        const keywords = input.split(/\s+/);
+        const filtered = allRecords.filter(r => {
+            const textContent = [r.NIF, r["Nombre y Apellidos"], r.Centro, r.Sexo, r.Antiguedad].join(" ").toLowerCase();
+            return keywords.every(kw => textContent.includes(kw));
+        });
+        renderTable(filtered);
+    }
+
+    function notify(msg, d = 2000, success = true) {
+        const p = document.getElementById('statusPill');
+        p.innerText = msg;
+        p.className = `status-pill ${success ? 'bg-emerald-600' : 'bg-rose-600'} text-white`;
+        p.style.display = 'block';
+        setTimeout(() => p.style.display = 'none', d);
+    }
+
+    function exportFullPDF() {
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF('l', 'mm', 'a4');
+        doc.setFontSize(16); doc.setTextColor(41, 99, 116);
+        doc.text("Censo Electoral Completo - Dinosol", 14, 15);
+        const headers = [...sindicatosVisibles, ...DATOS_INFO];
+        const body = allRecords.map(item => headers.map(h => item[h] || '-'));
+        doc.autoTable({ 
+            head: [headers], 
+            body: body, 
+            startY: 22, 
+            styles: { fontSize: 7 }, 
+            headStyles: { fillColor: [41, 99, 116] },
+            margin: { top: 20, bottom: 20, left: 14, right: 14 }
+        });
+        doc.save("Censo_Completo.pdf");
+    }
+
+    function exportDuplicateList() {
+        if (!fechaCorte) return notify("⚠️ Define Fecha de Corte", 3000, false);
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF('p', 'mm', 'a4');
+        const fCorteDate = new Date(fechaCorte);
+        
+        let hayDatosGlobal = false;
+        let esPrimeraPaginaGlobal = true;
+
+        TODOS_LOS_SINDICATOS.forEach((sindicato) => {
+            const dataSindicato = allRecords.filter(item => 
+                isAffiliated(item[sindicato]) && 
+                item.Antiguedad && 
+                new Date(item.Antiguedad) > fCorteDate
+            );
+            
+            if (dataSindicato.length > 0) {
+                hayDatosGlobal = true;
+                
+                if (!esPrimeraPaginaGlobal) {
+                    doc.addPage();
+                }
+                
+                const inicioPaginaSindicato = doc.internal.getNumberOfPages();
+                esPrimeraPaginaGlobal = false;
+
+                doc.autoTable({ 
+                    head: [DATOS_INFO], 
+                    body: dataSindicato.map(item => DATOS_INFO.map(h => item[h] || '-')), 
+                    startY: 35, 
+                    styles: { fontSize: 8 }, 
+                    headStyles: { fillColor: [41, 99, 116] },
+                    margin: { top: 35, bottom: 20, left: 14, right: 14 }, 
+                    didDrawPage: function(data) {
+                        const paginaActual = doc.internal.getNumberOfPages();
+                        doc.setFontSize(14); doc.setTextColor(41, 99, 116); doc.setFont(undefined, 'bold');
+                        
+                        if (paginaActual === inicioPaginaSindicato) {
+                            doc.text("LISTADO DUPLICADOS POR SINDICATO", 14, 15);
+                            doc.setFontSize(12);
+                            doc.text(`SINDICATO: ${sindicato}`, 14, 25);
+                            doc.setFontSize(9); doc.setTextColor(100); doc.setFont(undefined, 'normal');
+                            doc.text(`Filtro: Antigüedad > ${fechaCorte}`, 14, 30);
+                        } else {
+                            doc.setFontSize(12);
+                            doc.text(`SINDICATO: ${sindicato} (continuación)`, 14, 20);
+                            doc.setDrawColor(41, 99, 116);
+                            doc.line(14, 23, 196, 23);
+                        }
+                    }
+                });
+            }
+        });
+        
+        if(!hayDatosGlobal) notify("⚠️ No hay registros duplicados para este criterio", 4000, false);
+        else doc.save("Listado_Duplicados.pdf");
+    }
+
+    document.addEventListener('DOMContentLoaded', fetchData);
+</script>
+</body>
+</html>
